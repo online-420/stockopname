@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4.20 Stock Opname</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --card: #ffffff; --ink: #1c2420; --muted: #66706a; --line: #d9ddd7;
+    --accent: #1f6f5b; --accent-ink: #ffffff; --ok: #1f6f5b; --bad: #b3412e; --err-bg: #fbe9e5; --shade: rgba(0,0,0,.5);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151a17; --card: #1f2622; --ink: #e8ece8; --muted: #98a39c; --line: #35403a;
+      --accent: #4fb596; --accent-ink: #0f1a15; --ok: #4fb596; --bad: #e5806d; --err-bg: #3a2420; --shade: rgba(0,0,0,.7);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 20px 16px 110px; }
+  h1 { font-size: 22px; margin: 0 0 16px; font-weight: 600; }
+  fieldset { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 0 0 16px; }
+  fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; background: none; }
+  legend { font-weight: 600; padding: 0 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .full { grid-column: 1 / -1; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  input { width: 100%; padding: 10px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .scan-row { display: flex; gap: 8px; }
+  #sku { font-size: 18px; letter-spacing: .5px; }
+  .info { font-size: 13px; margin-top: 4px; min-height: 18px; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; padding: 10px 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.link { border: 0; background: none; color: var(--bad); padding: 4px 8px; }
+  button:disabled { opacity: .6; cursor: wait; }
+  a.btn { display: block; text-decoration: none; text-align: center; margin-bottom: 8px; font: inherit; border-radius: 6px; padding: 10px 14px; border: 1px solid var(--line); color: var(--ink); }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); padding: 12px 16px; }
+  .bar-in { max-width: 720px; margin: 0 auto; display: flex; gap: 10px; }
+  .bar-in .primary { flex: 1; }
+  #err { margin: 0 0 16px; padding: 12px 14px; border-radius: 6px; background: var(--err-bg); color: var(--bad); display: none; }
+  #pinBox { display: flex; gap: 8px; align-items: end; }
+  #pinBox > div { flex: 1; }
+  #pinStatus { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+  #app:disabled { opacity: .45; }
+  .sum { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  .row { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .nm { font-weight: 600; overflow-wrap: anywhere; }
+  .row .sk { font-size: 13px; color: var(--muted); }
+  .row .q { width: 76px; text-align: center; }
+  .empty { color: var(--muted); }
+  .modal { position: fixed; inset: 0; background: var(--shade); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .modal.open { display: flex; }
+  .box { background: var(--card); border-radius: 10px; padding: 24px; width: 100%; max-width: 360px; text-align: center; }
+  .box h2 { margin: 0 0 8px; font-size: 18px; }
+  .box p { margin: 0 0 16px; color: var(--muted); }
+  .box button { width: 100%; }
+  #reader { width: 100%; }
+  @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Stock Opname</h1>
+
+  <fieldset>
+    <legend>Access PIN</legend>
+    <div id="pinBox">
+      <div>
+        <label for="pin">Masukkan PIN untuk membuka form</label>
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+      </div>
+      <button type="button" id="pinBtn" class="primary">Buka</button>
+      <button type="button" id="lockBtn" style="display:none">Kunci</button>
+    </div>
+    <p id="pinStatus">Form terkunci.</p>
+  </fieldset>
+
+  <div id="err" role="alert"></div>
+
+  <fieldset class="plain" id="app" disabled>
+    <fieldset>
+      <legend>Info SO</legend>
+      <div class="grid">
+        <div><label for="pic">PIC SO</label><input id="pic" autocomplete="off" placeholder="Nama PIC"></div>
+        <div><label for="tgl">Tanggal SO</label><input id="tgl" type="date"></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Scan barang</legend>
+      <div class="grid">
+        <div class="full">
+          <label for="sku">SKU</label>
+          <div class="scan-row">
+            <input id="sku" autocomplete="off" autocapitalize="characters" placeholder="Scan atau ketik SKU">
+            <button type="button" id="camBtn">Kamera</button>
+          </div>
+          <div class="info" id="skuInfo"></div>
+        </div>
+        <div class="full">
+          <label for="nama">Nama artikel</label>
+          <input id="nama" autocomplete="off" placeholder="Terisi otomatis dari database">
+        </div>
+        <div class="full">
+          <label for="qty">Qty</label>
+          <div class="scan-row">
+            <input id="qty" type="number" min="1" value="1" inputmode="numeric">
+            <button type="button" id="addBtn" class="primary">Tambah</button>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Hasil hitung</legend>
+      <p class="sum" id="total"></p>
+      <div id="list"></div>
+    </fieldset>
+  </fieldset>
+</main>
+
+<div class="bar"><div class="bar-in">
+  <button type="button" id="clearBtn" disabled>Kosongkan</button>
+  <button type="button" id="save" class="primary" disabled>Simpan SO</button>
+</div></div>
+
+<!-- Popup sukses -->
+<div class="modal" id="okModal" role="dialog" aria-modal="true" aria-labelledby="okTitle">
+  <div class="box">
+    <h2 id="okTitle">SO berhasil disimpan</h2>
+    <p id="okText"></p>
+    <a class="btn" id="lnkXlsx" target="_blank" rel="noopener">Download Excel</a>
+    <a class="btn" id="lnkPdf" target="_blank" rel="noopener">Download PDF</a>
+    <a class="btn" id="lnkSheet" target="_blank" rel="noopener">Buka di Google Sheets</a>
+    <button type="button" class="primary" id="okBtn" style="margin-top:8px">OK</button>
+  </div>
+</div>
+
+<!-- Scanner kamera -->
+<div class="modal" id="camModal" role="dialog" aria-modal="true" aria-label="Scan barcode">
+  <div class="box">
+    <div id="reader"></div>
+    <button type="button" id="camClose" style="margin-top:12px">Tutup</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+  // ====== ISI BARIS INI (URL web app dari script SO) ======
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyyCZSz-hKXNWL2wSdlmQOtkPOvp-t55L8c-n_LW9jyuC791iS-yqu1AmJBiJ9CNCAM/exec';
+  // ========================================================
+
+  const $ = id => document.getElementById(id);
+  const DRAFT = 'so_draft';
+  let scanner = null, PIN = '', items = [], lookupP = Promise.resolve(), lastKode = '';
+
+  function today() {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function showErr(t) { const e = $('err'); e.textContent = t; e.style.display = 'block'; window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  function clearErr() { $('err').style.display = 'none'; }
+  function setInfo(t, color) { const i = $('skuInfo'); i.textContent = t; i.style.color = color || 'var(--muted)'; }
+
+  async function post(body) {
+    // text/plain supaya tidak kena preflight CORS di Apps Script
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body)
+    });
+    return res.json();
+  }
+
+  // ===== Draft (tersimpan di browser, aman kalau halaman ke-refresh) =====
+  function saveDraft() {
+    try { localStorage.setItem(DRAFT, JSON.stringify({ pic: $('pic').value, tgl: $('tgl').value, items: items })); } catch (_) {}
+  }
+  function loadDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(DRAFT) || 'null');
+      if (d) { $('pic').value = d.pic || ''; $('tgl').value = d.tgl || ''; items = Array.isArray(d.items) ? d.items : []; }
+    } catch (_) {}
+    if (!$('tgl').value) $('tgl').value = today();
+  }
+
+  // ===== Daftar hasil hitung =====
+  function render() {
+    const box = $('list');
+    box.innerHTML = '';
+    if (!items.length) { box.innerHTML = '<div class="empty">Belum ada barang.</div>'; }
+    items.forEach((it, i) => {
+      const row = document.createElement('div'); row.className = 'row';
+      const g = document.createElement('div'); g.className = 'grow';
+      const n = document.createElement('div'); n.className = 'nm'; n.textContent = it.nama || '(tanpa nama)';
+      const s = document.createElement('div'); s.className = 'sk'; s.textContent = it.sku;
+      g.append(n, s);
+      const q = document.createElement('input');
+      q.type = 'number'; q.min = '0'; q.inputMode = 'numeric'; q.className = 'q'; q.value = it.qty;
+      q.onchange = () => { it.qty = Math.max(0, parseInt(q.value) || 0); render(); saveDraft(); };
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'link'; x.textContent = 'Hapus';
+      x.onclick = () => { items.splice(i, 1); render(); saveDraft(); };
+      row.append(g, q, x);
+      box.appendChild(row);
+    });
+    const totalQty = items.reduce((a, b) => a + b.qty, 0);
+    $('total').textContent = items.length + ' SKU, total qty ' + totalQty;
+  }
+
+  // ===== Cari nama dari SKU =====
+  function doLookup() {
+    const kode = $('sku').value.trim();
+    if (!kode || kode === lastKode) return;
+    if (!PIN) return showErr('Masukkan PIN dulu.');
+    lastKode = kode;
+    setInfo('Mencari...');
+    lookupP = (async () => {
+      try {
+        const r = await post({ action: 'lookup', pin: PIN, kode: kode });
+        if (!r.ok) {
+          if (/PIN/.test(r.error || '')) lock('PIN ditolak. Masukkan PIN lagi.');
+          throw new Error(r.error || 'Gagal mencari.');
+        }
+        if ($('sku').value.trim() !== kode) return; // SKU sudah berganti, abaikan hasil lama
+        $('nama').value = r.nama;
+        setInfo('✓ ' + r.nama, 'var(--ok)');
+        $('qty').focus(); $('qty').select();
+      } catch (e) {
+        lastKode = '';
+        setInfo(e.message || 'Gagal mencari. Cek koneksi.', 'var(--bad)');
+        $('nama').focus();
+      }
+    })();
+  }
+
+  // ===== Tambah ke daftar (SKU sama: qty ditambah) =====
+  async function add() {
+    clearErr();
+    await lookupP;
+    const sku = $('sku').value.trim().toUpperCase();
+    const nama = $('nama').value.trim();
+    const qty = parseInt($('qty').value);
+    if (!sku) return showErr('SKU wajib diisi.');
+    if (!nama) return showErr('Nama artikel kosong. Ketik manual kalau SKU belum ada di database.');
+    if (!(qty > 0)) return showErr('Qty harus lebih dari 0.');
+
+    let cur = 0;
+    const idx = items.findIndex(i => i.sku === sku);
+    if (idx > -1) { cur = items[idx].qty; items.splice(idx, 1); }
+    items.unshift({ sku: sku, nama: nama, qty: cur + qty });
+
+    $('sku').value = ''; $('nama').value = ''; $('qty').value = 1; lastKode = '';
+    setInfo(cur ? '✓ ' + sku + ' ditambah, sekarang ' + (cur + qty) : '✓ ' + sku + ' ditambahkan', 'var(--ok)');
+    render(); saveDraft();
+    $('sku').focus();
+  }
+
+  // ===== Simpan ke Google Sheet =====
+  async function save() {
+    clearErr();
+    const pic = $('pic').value.trim(), tgl = $('tgl').value;
+    if (!PIN) return showErr('Masukkan PIN dulu.');
+    if (!pic) return showErr('PIC SO wajib diisi.');
+    if (!tgl) return showErr('Tanggal SO wajib diisi.');
+    if (!items.length) return showErr('Belum ada barang yang discan.');
+
+    const btn = $('save');
+    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    try {
+      const r = await post({ action: 'saveSO', pin: PIN, pic: pic, tgl: tgl, items: items });
+      if (!r.ok) {
+        if (/PIN/.test(r.error || '')) lock('PIN ditolak. Masukkan PIN lagi.');
+        throw new Error(r.error || 'Gagal menyimpan.');
+      }
+      $('okText').textContent = r.sku + ' SKU, total qty ' + r.total;
+      $('lnkXlsx').href = r.xlsx; $('lnkPdf').href = r.pdf; $('lnkSheet').href = r.url;
+      $('okModal').classList.add('open');
+      $('okBtn').focus();
+    } catch (e) {
+      showErr(e.message || 'Gagal menyimpan. Cek koneksi lalu coba lagi.');
+    } finally {
+      btn.disabled = !PIN; btn.textContent = 'Simpan SO';
+    }
+  }
+
+  // Tombol OK: daftar dikosongkan, PIC dan tanggal tetap
+  $('okBtn').onclick = () => {
+    $('okModal').classList.remove('open');
+    items = []; render(); saveDraft();
+    $('sku').focus();
+  };
+
+  $('clearBtn').onclick = () => {
+    if (items.length && !confirm('Hapus semua hasil hitung yang belum disimpan?')) return;
+    items = []; render(); saveDraft(); $('sku').focus();
+  };
+
+  // Scanner fisik biasanya mengetik lalu menekan Enter
+  $('sku').addEventListener('input', () => { $('nama').value = ''; lastKode = ''; setInfo(''); });
+  $('sku').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doLookup(); } });
+  $('sku').addEventListener('change', doLookup);
+  $('qty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  $('addBtn').onclick = add;
+  $('save').onclick = save;
+  $('pic').addEventListener('change', saveDraft);
+  $('tgl').addEventListener('change', saveDraft);
+
+  // ===== Kamera =====
+  async function openCam() {
+    $('camModal').classList.add('open');
+    try {
+      scanner = new Html5Qrcode('reader');
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 260, height: 160 } },
+        txt => { closeCam(); $('sku').value = txt.trim(); lastKode = ''; doLookup(); }
+      );
+    } catch (e) {
+      closeCam();
+      showErr('Kamera tidak bisa dibuka. Izinkan akses kamera atau pakai scanner/ketik manual.');
+    }
+  }
+  async function closeCam() {
+    $('camModal').classList.remove('open');
+    if (scanner) { try { await scanner.stop(); scanner.clear(); } catch (_) {} scanner = null; }
+  }
+  $('camBtn').onclick = openCam;
+  $('camClose').onclick = closeCam;
+
+  // ===== PIN =====
+  function unlock() {
+    $('app').disabled = false;
+    $('save').disabled = false; $('clearBtn').disabled = false;
+    $('pinBox').querySelector('div').style.display = 'none';
+    $('pinBtn').style.display = 'none';
+    $('lockBtn').style.display = '';
+    $('pinStatus').textContent = 'Form terbuka.';
+    $('sku').focus();
+  }
+  function lock(msg) {
+    PIN = '';
+    try { sessionStorage.removeItem('pin'); } catch (_) {}
+    $('app').disabled = true;
+    $('save').disabled = true; $('clearBtn').disabled = true;
+    $('pinBox').querySelector('div').style.display = '';
+    $('pinBtn').style.display = '';
+    $('lockBtn').style.display = 'none';
+    $('pin').value = '';
+    $('pinStatus').textContent = msg || 'Form terkunci.';
+  }
+  async function tryPin() {
+    const pin = $('pin').value.trim();
+    if (!pin) return;
+    $('pinBtn').disabled = true; $('pinStatus').textContent = 'Memeriksa...';
+    try {
+      const r = await post({ action: 'verify', pin: pin });
+      if (!r.ok) throw new Error(r.error || 'PIN salah.');
+      PIN = pin;
+      try { sessionStorage.setItem('pin', pin); } catch (_) {}
+      unlock();
+    } catch (e) {
+      $('pinStatus').textContent = e.message || 'Gagal memeriksa PIN.';
+    } finally { $('pinBtn').disabled = false; }
+  }
+  $('pinBtn').onclick = tryPin;
+  $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tryPin(); } });
+  $('lockBtn').onclick = () => lock('Form terkunci.');
+
+  loadDraft();
+  render();
+  lock();
+  // buka otomatis kalau PIN masih tersimpan di tab ini
+  (async () => {
+    let saved = '';
+    try { saved = sessionStorage.getItem('pin') || ''; } catch (_) {}
+    if (!saved) { $('pin').focus(); return; }
+    try { const r = await post({ action: 'verify', pin: saved }); if (r.ok) { PIN = saved; unlock(); return; } } catch (_) {}
+    lock();
+  })();
+</script>
+</body>
+</html>
