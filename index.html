@@ -25,8 +25,8 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .full { grid-column: 1 / -1; }
   label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-  input { width: 100%; padding: 10px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input, select { width: 100%; padding: 10px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .scan-row { display: flex; gap: 8px; }
   #sku { font-size: 18px; letter-spacing: .5px; }
   .info { font-size: 13px; margin-top: 4px; min-height: 18px; }
@@ -58,6 +58,8 @@
   .box p { margin: 0 0 16px; color: var(--muted); }
   .box button { width: 100%; }
   #reader { width: 100%; }
+  .hint { font-size: 12px; margin-top: 4px; min-height: 16px; color: var(--muted); }
+  .box.wide { max-width: 420px; }
   @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -141,7 +143,14 @@
 
 <!-- Scanner kamera -->
 <div class="modal" id="camModal" role="dialog" aria-modal="true" aria-label="Scan barcode">
-  <div class="box">
+  <div class="box wide">
+    <div style="text-align:left;margin-bottom:12px">
+      <label for="camSelect">Pilih Kamera</label>
+      <select id="camSelect" disabled>
+        <option value="">Otomatis (kamera belakang)</option>
+      </select>
+      <div class="hint" id="camInfo"></div>
+    </div>
     <div id="reader"></div>
     <button type="button" id="camClose" style="margin-top:12px">Tutup</button>
   </div>
@@ -309,24 +318,83 @@
   $('tgl').addEventListener('change', saveDraft);
 
   // ===== Kamera =====
-  async function openCam() {
-    $('camModal').classList.add('open');
+  const scanCfg = { fps: 10, qrbox: { width: 260, height: 160 } };
+  const getSavedCam = () => { try { return localStorage.getItem('so_camera') || ''; } catch (e) { return ''; } };
+  const setSavedCam = id => { try { if (id) localStorage.setItem('so_camera', id); else localStorage.removeItem('so_camera'); } catch (e) {} };
+
+  function onScanOk(txt) { closeCam(); $('sku').value = txt.trim(); lastKode = ''; doLookup(); }
+
+  async function stopCamera() {
+    const s = scanner; scanner = null;
+    if (!s) return;
+    try { await s.stop(); } catch (e) {}
+    try { s.clear(); } catch (e) {}
+  }
+
+  async function startWith(constraint) {
+    const s = new Html5Qrcode('reader');
+    await s.start(constraint, scanCfg, onScanOk);
+    scanner = s;
+  }
+
+  // Pakai kamera pilihan tersimpan; kalau tidak ada / gagal -> otomatis (belakang)
+  async function startCamera() {
+    await stopCamera();
+    const saved = getSavedCam();
     try {
-      scanner = new Html5Qrcode('reader');
-      await scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 260, height: 160 } },
-        txt => { closeCam(); $('sku').value = txt.trim(); lastKode = ''; doLookup(); }
-      );
+      await startWith(saved ? { deviceId: { exact: saved } } : { facingMode: 'environment' });
     } catch (e) {
-      closeCam();
-      showErr('Kamera tidak bisa dibuka. Izinkan akses kamera atau pakai scanner/ketik manual.');
+      if (!saved) throw e;
+      setSavedCam('');
+      await startWith({ facingMode: 'environment' });
     }
+    if (!$('camModal').classList.contains('open')) { await stopCamera(); return; }
+    await loadCams();
   }
-  async function closeCam() {
+
+  async function loadCams() {
+    const sel = $('camSelect');
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      sel.innerHTML = '<option value="">Otomatis (kamera belakang)</option>';
+      devs.forEach((d, i) => {
+        const o = document.createElement('option');
+        o.value = d.deviceId; o.textContent = d.label || ('Kamera ' + (i + 1));
+        sel.appendChild(o);
+      });
+      const saved = getSavedCam();
+      sel.value = saved;
+      if (sel.value !== saved) sel.value = '';
+      let aktif = '';
+      try {
+        const id = scanner.getRunningTrackSettings().deviceId;
+        const d = devs.find(x => x.deviceId === id);
+        if (d && d.label) aktif = 'Aktif: ' + d.label + '. ';
+      } catch (e) {}
+      $('camInfo').textContent = aktif + 'Pilihan disimpan di HP ini.';
+    } catch (e) {}
+    sel.disabled = false;
+  }
+
+  function camFail() {
+    closeCam();
+    showErr('Kamera tidak bisa dibuka. Izinkan akses kamera atau pakai scanner/ketik manual.');
+  }
+  function openCam() {
+    $('camSelect').disabled = true;
+    $('camModal').classList.add('open');
+    startCamera().catch(camFail);
+  }
+  function closeCam() {
     $('camModal').classList.remove('open');
-    if (scanner) { try { await scanner.stop(); scanner.clear(); } catch (_) {} scanner = null; }
+    stopCamera();
   }
+  $('camSelect').onchange = async () => {
+    const sel = $('camSelect');
+    setSavedCam(sel.value);   // '' = otomatis
+    sel.disabled = true;
+    try { await startCamera(); } catch (e) { camFail(); }
+  };
   $('camBtn').onclick = openCam;
   $('camClose').onclick = closeCam;
 
