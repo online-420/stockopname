@@ -331,10 +331,23 @@
     try { s.clear(); } catch (e) {}
   }
 
+  // Autofokus kontinu: dipasang setelah kamera jalan, jadi berlaku untuk semua opsi kamera
+  let afStatus = '';
+  async function enableAutofocus(s) {
+    afStatus = '';
+    try {
+      const modes = (s.getRunningTrackCapabilities() || {}).focusMode || [];
+      if (modes.indexOf('continuous') === -1) { afStatus = 'Autofokus tidak didukung kamera ini. '; return; }
+      await s.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] });
+      afStatus = 'Autofokus aktif. ';
+    } catch (e) { afStatus = ''; }
+  }
+
   async function startWith(constraint) {
     const s = new Html5Qrcode('reader');
     await s.start(constraint, scanCfg, onScanOk);
     scanner = s;
+    await enableAutofocus(s);
   }
 
   // Pakai kamera pilihan tersimpan; kalau tidak ada / gagal -> otomatis (belakang)
@@ -371,7 +384,7 @@
         const d = devs.find(x => x.deviceId === id);
         if (d && d.label) aktif = 'Aktif: ' + d.label + '. ';
       } catch (e) {}
-      $('camInfo').textContent = aktif + 'Pilihan disimpan di HP ini.';
+      $('camInfo').textContent = aktif + afStatus + 'Pilihan disimpan di HP ini.';
     } catch (e) {}
     sel.disabled = false;
   }
