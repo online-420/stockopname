@@ -119,6 +119,7 @@
     <fieldset>
       <legend>Hasil hitung</legend>
       <p class="sum" id="total"></p>
+      <p class="sum" id="syncInfo" role="status"></p>
       <div id="list"></div>
     </fieldset>
   </fieldset>
@@ -165,6 +166,7 @@
   const $ = id => document.getElementById(id);
   const DRAFT = 'so_draft';
   let scanner = null, PIN = '', items = [], lookupP = Promise.resolve(), lastKode = '';
+  let sid = '', ver = 0, sentVer = 0, syncing = null;
 
   function today() {
     const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -174,27 +176,62 @@
   function clearErr() { $('err').style.display = 'none'; }
   function setInfo(t, color) { const i = $('skuInfo'); i.textContent = t; i.style.color = color || 'var(--muted)'; }
 
-  async function post(body) {
+  async function post(body, timeoutMs) {
     // text/plain supaya tidak kena preflight CORS di Apps Script
     const res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: timeoutMs && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
     });
     return res.json();
   }
 
   // ===== Draft (tersimpan di browser, aman kalau halaman ke-refresh) =====
-  function saveDraft() {
-    try { localStorage.setItem(DRAFT, JSON.stringify({ pic: $('pic').value, tgl: $('tgl').value, items: items })); } catch (_) {}
+  function newSid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
+  function persist() {
+    try { localStorage.setItem(DRAFT, JSON.stringify({ pic: $('pic').value, tgl: $('tgl').value, items: items, sid: sid, dirty: ver !== sentVer })); } catch (_) {}
   }
+  // Dipanggil setiap ada perubahan: simpan draft lalu kirim ke sheet Live
+  function saveDraft() { ver++; persist(); flush(); }
   function loadDraft() {
     try {
       const d = JSON.parse(localStorage.getItem(DRAFT) || 'null');
-      if (d) { $('pic').value = d.pic || ''; $('tgl').value = d.tgl || ''; items = Array.isArray(d.items) ? d.items : []; }
+      if (d) {
+        $('pic').value = d.pic || ''; $('tgl').value = d.tgl || ''; items = Array.isArray(d.items) ? d.items : [];
+        sid = d.sid || '';
+        if (d.dirty || (!sid && items.length)) ver = 1;
+      }
     } catch (_) {}
+    if (!sid) sid = newSid();
     if (!$('tgl').value) $('tgl').value = today();
   }
+
+  // ===== Sinkron real-time (satu kiriman berjalan, gagal = dicoba lagi) =====
+  function setSync(t, color) { const e = $('syncInfo'); e.textContent = t; e.style.color = color || 'var(--muted)'; }
+  async function runSync() {
+    while (ver !== sentVer && PIN && $('pic').value.trim() && $('tgl').value) {
+      const v = ver;
+      setSync('Mengirim ke sheet...');
+      try {
+        const r = await post({ action: 'sync', pin: PIN, sid: sid, pic: $('pic').value.trim(), tgl: $('tgl').value, items: items }, 30000);
+        if (!r.ok) {
+          if (/PIN/.test(r.error || '')) lock('PIN ditolak. Masukkan PIN lagi.');
+          throw new Error(r.error || 'Gagal sinkron.');
+        }
+        sentVer = v; persist();
+        setSync('✓ Sudah masuk sheet', 'var(--ok)');
+      } catch (e) {
+        setSync('Belum masuk sheet, dicoba lagi otomatis. (' + e.message + ')', 'var(--bad)');
+        return;
+      }
+    }
+  }
+  function flush() {
+    if (!syncing) syncing = runSync().finally(() => { syncing = null; });
+    return syncing;
+  }
+  setInterval(flush, 5000);
 
   // ===== Daftar hasil hitung =====
   function render() {
@@ -252,6 +289,7 @@
     const sku = $('sku').value.trim().toUpperCase();
     const nama = $('nama').value.trim();
     const qty = parseInt($('qty').value);
+    if (!$('pic').value.trim()) return showErr('Isi PIC SO dulu.');
     if (!sku) return showErr('SKU wajib diisi.');
     if (!nama) return showErr('Nama artikel kosong. Ketik manual kalau SKU belum ada di database.');
     if (!(qty > 0)) return showErr('Qty harus lebih dari 0.');
@@ -279,12 +317,15 @@
     const btn = $('save');
     btn.disabled = true; btn.textContent = 'Menyimpan...';
     try {
-      const r = await post({ action: 'saveSO', pin: PIN, pic: pic, tgl: tgl, items: items });
+      await flush();
+      const v = ver;
+      const r = await post({ action: 'saveSO', pin: PIN, sid: sid, pic: pic, tgl: tgl, items: items });
       if (!r.ok) {
         if (/PIN/.test(r.error || '')) lock('PIN ditolak. Masukkan PIN lagi.');
         throw new Error(r.error || 'Gagal menyimpan.');
       }
-      $('okText').textContent = r.sku + ' SKU, total qty ' + r.total;
+      if (!r.liveError) { sentVer = v; persist(); }
+      $('okText').textContent = r.sku + ' SKU, total qty ' + r.total + (r.liveError ? '. Sheet Live belum terupdate: ' + r.liveError : '');
       $('lnkXlsx').href = r.xlsx; $('lnkPdf').href = r.pdf; $('lnkSheet').href = r.url;
       $('okModal').classList.add('open');
       $('okBtn').focus();
@@ -298,7 +339,7 @@
   // Tombol OK: daftar dikosongkan, PIC dan tanggal tetap
   $('okBtn').onclick = () => {
     $('okModal').classList.remove('open');
-    items = []; render(); saveDraft();
+    items = []; sid = newSid(); ver = sentVer = 0; render(); persist(); setSync('');
     $('sku').focus();
   };
 
@@ -420,6 +461,7 @@
     $('lockBtn').style.display = '';
     $('pinStatus').textContent = 'Form terbuka.';
     $('sku').focus();
+    flush();
   }
   function lock(msg) {
     PIN = '';
