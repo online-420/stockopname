@@ -51,6 +51,10 @@
   .row .sk { font-size: 13px; color: var(--muted); }
   .row .q { width: 76px; text-align: center; }
   .empty { color: var(--muted); }
+  #saran { border: 1px solid var(--line); border-radius: 6px; margin-top: 4px; max-height: 240px; overflow-y: auto; background: var(--card); }
+  #saran:empty { display: none; }
+  #saran button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+  #saran small { display: block; color: var(--muted); }
   .modal { position: fixed; inset: 0; background: var(--shade); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
   .modal.open { display: flex; }
   .box { background: var(--card); border-radius: 10px; padding: 24px; width: 100%; max-width: 360px; text-align: center; }
@@ -104,7 +108,8 @@
         </div>
         <div class="full">
           <label for="nama">Nama artikel</label>
-          <input id="nama" autocomplete="off" placeholder="Terisi otomatis atau ketik manual">
+          <input id="nama" autocomplete="off" autocapitalize="words" placeholder="Terisi otomatis atau ketik manual">
+          <div id="saran"></div>
         </div>
         <div class="full">
           <label for="qty">Qty</label>
@@ -174,6 +179,44 @@
   }
   function showErr(t) { const e = $('err'); e.textContent = t; e.style.display = 'block'; window.scrollTo({ top: 0, behavior: 'smooth' }); }
   function clearErr() { $('err').style.display = 'none'; }
+  // Huruf depan tiap kata jadi kapital, huruf lain dibiarkan (XL, USB tetap)
+  const kapital = t => t.replace(/(^|[\s(\/-])(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
+  function rapikanNama() {
+    const el = $('nama'), v = kapital(el.value);
+    if (v === el.value) return;
+    const a = el.selectionStart, b = el.selectionEnd;
+    el.value = v; el.setSelectionRange(a, b);
+  }
+
+  // ===== Saran nama artikel dari database =====
+  let produk = [];
+  async function muatProduk() {
+    try {
+      const r = await post({ action: 'produk', pin: PIN });
+      if (r.ok) produk = r.list;
+    } catch (_) {} // gagal: dicoba lagi saat kolom nama dipakai
+  }
+  function tutupSaran() { $('saran').innerHTML = ''; }
+  function tampilSaran() {
+    tutupSaran();
+    const kata = $('nama').value.toLowerCase().split(/\s+/).filter(Boolean);
+    if (kata.join('').length < 2) return;
+    produk.filter(p => kata.every(k => p[1].toLowerCase().includes(k))).slice(0, 8).forEach(p => {
+      const b = document.createElement('button'); b.type = 'button';
+      const s = document.createElement('small'); s.textContent = p[0];
+      b.append(kapital(p[1]), s);
+      b.onclick = () => pilihSaran(p[0], p[1]);
+      $('saran').appendChild(b);
+    });
+  }
+  function pilihSaran(sku, nama) {
+    const kini = $('sku').value.trim().toUpperCase();
+    // SKU/barcode yang belum ada di database tidak ditimpa
+    if (!kini || produk.some(p => p[0] === kini)) { $('sku').value = sku; lastKode = sku; setInfo('✓ ' + sku + ' dipilih', 'var(--ok)'); }
+    $('nama').value = kapital(nama);
+    tutupSaran();
+    $('qty').focus(); $('qty').select();
+  }
   function setInfo(t, color) { const i = $('skuInfo'); i.textContent = t; i.style.color = color || 'var(--muted)'; }
 
   async function post(body, timeoutMs) {
@@ -271,7 +314,8 @@
           throw new Error(r.error || 'Gagal mencari.');
         }
         if ($('sku').value.trim() !== kode) return; // SKU sudah berganti, abaikan hasil lama
-        $('nama').value = r.nama;
+        $('nama').value = kapital(r.nama);
+        tutupSaran();
         setInfo('✓ ' + r.nama, 'var(--ok)');
         $('qty').focus(); $('qty').select();
       } catch (e) {
@@ -287,7 +331,7 @@
     clearErr();
     await lookupP;
     const sku = $('sku').value.trim().toUpperCase();
-    const nama = $('nama').value.trim();
+    const nama = kapital($('nama').value.trim());
     const qty = parseInt($('qty').value);
     if (!$('pic').value.trim()) return showErr('Isi PIC SO dulu.');
     if (!sku) return showErr('SKU wajib diisi.');
@@ -302,6 +346,7 @@
     $('sku').value = ''; $('nama').value = ''; $('qty').value = 1; lastKode = '';
     setInfo(cur ? '✓ ' + sku + ' ditambah, sekarang ' + (cur + qty) : '✓ ' + sku + ' ditambahkan', 'var(--ok)');
     render(); saveDraft();
+    tutupSaran();
     $('sku').focus();
   }
 
@@ -354,6 +399,10 @@
   $('sku').addEventListener('change', doLookup);
   $('qty').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   $('addBtn').onclick = add;
+  $('nama').addEventListener('input', e => { if (!e.isComposing) rapikanNama(); tampilSaran(); });
+  $('nama').addEventListener('change', rapikanNama);
+  $('nama').addEventListener('focus', () => { if (!produk.length && PIN) muatProduk(); });
+  $('sku').addEventListener('input', tutupSaran);
   $('save').onclick = save;
   $('pic').addEventListener('change', saveDraft);
   $('tgl').addEventListener('change', saveDraft);
@@ -461,6 +510,7 @@
     $('lockBtn').style.display = '';
     $('pinStatus').textContent = 'Form terbuka.';
     $('sku').focus();
+    muatProduk();
     flush();
   }
   function lock(msg) {
